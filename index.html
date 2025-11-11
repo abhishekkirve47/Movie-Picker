@@ -88,7 +88,7 @@
         <p id="status-message" class="text-center mt-4 text-red-400 hidden"></p>
         
         <!-- Debug/User ID Display -->
-        <div class="mt-6 pt-4 border-t border-gray-700 text-xs text-gray-500 text-center">
+        <div id="debug-display" class="mt-6 pt-4 border-t border-gray-700 text-xs text-gray-500 text-center">
             <p>App ID: <span id="app-id-display">...</span></p>
             <p>User ID: <span id="user-id-display">...</span></p>
         </div>
@@ -100,6 +100,7 @@
         let userId = 'anonymous';
         let isAuthReady = false;
 
+        // Check if global variables are defined (only true in the Canvas environment)
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
         const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
         const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
@@ -108,15 +109,32 @@
 
         // Function to initialize Firebase and authenticate
         async function initializeAppAndAuth() {
-            if (!firebaseConfig) {
-                console.error("Firebase config is missing.");
-                document.getElementById('status-message').textContent = "Error: Firebase configuration is missing.";
-                document.getElementById('status-message').classList.remove('hidden');
+            
+            // --- FIX: Handle external hosting where config is missing gracefully ---
+            if (!firebaseConfig || !initialAuthToken) {
+                console.warn("Firebase config or auth token is missing. Mocking authentication for external deployment.");
+                
+                // Set mock state to enable functionality
+                userId = 'mock-user-id';
+                document.getElementById('app-id-display').textContent = 'N/A';
+                document.getElementById('user-id-display').textContent = 'N/A';
+                isAuthReady = true;
+
+                // Update UI state to "Ready"
+                document.getElementById('pick-button').disabled = false;
+                document.getElementById('status-message').textContent = "Ready to pick a movie! (Running in standalone mode)";
+                document.getElementById('status-message').classList.remove('hidden', 'text-red-400');
+                document.getElementById('status-message').classList.add('text-teal-400');
+                
+                // Hide the debug info section
+                document.getElementById('debug-display').classList.add('hidden');
                 return;
             }
+            // --- END FIX ---
+
 
             try {
-                // FIX: Added getFirestore to the destructuring list
+                // Initialize Firebase services using the global imports provided by the browser
                 const { initializeApp, getAuth, signInWithCustomToken, signInAnonymously, getFirestore } = window.firebase;
                 const app = initializeApp(firebaseConfig);
                 auth = getAuth(app);
@@ -136,8 +154,7 @@
                         isAuthReady = true;
                         document.getElementById('pick-button').disabled = false;
                         document.getElementById('status-message').textContent = "Ready to pick a movie!";
-                        document.getElementById('status-message').classList.remove('hidden');
-                        document.getElementById('status-message').classList.remove('text-red-400');
+                        document.getElementById('status-message').classList.remove('hidden', 'text-red-400');
                         document.getElementById('status-message').classList.add('text-teal-400');
                         console.log("Firebase Auth Ready. User ID:", userId);
                     }
@@ -253,6 +270,7 @@
 
                     // Display Sources
                     const sourcesList = document.getElementById('sources-list');
+                    sourcesList.innerHTML = ''; // Clear old sources
                     if (sources.length > 0) {
                         sources.forEach(source => {
                             const li = document.createElement('li');
