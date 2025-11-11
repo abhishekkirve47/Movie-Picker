@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Movie Picker</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Inter font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+        }
+        /* Custom spinner for better loading feedback */
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #14b8a6; /* Tailwind teal-500 */
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+    <!-- Load Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        window.firebase = {
+            initializeApp,
+            getAuth,
+            signInAnonymously,
+            signInWithCustomToken,
+            getFirestore,
+        };
+    </script>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <div id="app-container" class="w-full max-w-lg bg-gray-800 shadow-2xl p-6 md:p-8 rounded-xl text-white">
+
+        <h1 class="text-3xl font-extrabold text-center mb-6 text-teal-400 flex items-center justify-center">
+            <svg class="w-8 h-8 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a2 2 0 002-2V6a2 2 0 00-2-2H4a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+            Gemini Movie Picker
+        </h1>
+
+        <!-- User Input Section -->
+        <div class="space-y-4">
+            <label for="genre-input" class="block text-sm font-medium text-gray-300">
+                What genre or mood are you in?
+            </label>
+            <input type="text" id="genre-input" placeholder="e.g., Sci-Fi, Action, Romantic Comedy..."
+                   class="w-full px-4 py-3 bg-gray-700 border border-gray-600 rounded-lg focus:ring-teal-500 focus:border-teal-500 transition duration-150 placeholder-gray-400"
+                   value="thriller">
+            
+            <button id="pick-button" onclick="pickMovie()"
+                    class="w-full flex items-center justify-center py-3 px-4 border border-transparent text-base font-medium rounded-lg text-gray-900 bg-teal-400 hover:bg-teal-500 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-teal-500 focus:ring-offset-gray-800 transition duration-150 disabled:opacity-50"
+                    disabled>
+                <span id="button-text">Pick My Movie!</span>
+                <div id="loading-spinner" class="spinner ml-2 hidden"></div>
+            </button>
+        </div>
+
+        <!-- Result Section -->
+        <div id="result-card" class="mt-8 hidden p-6 bg-gray-700 rounded-xl shadow-inner border border-teal-500/30">
+            <h2 class="text-xl font-semibold mb-2 text-teal-400">Your Movie Recommendation:</h2>
+            <div id="movie-output" class="text-lg leading-relaxed text-gray-200">
+                <!-- Movie content goes here -->
+            </div>
+        </div>
+
+        <!-- Sources Section -->
+        <div id="sources-card" class="mt-4 hidden p-4 bg-gray-700 rounded-xl border border-gray-600">
+            <h3 class="text-sm font-semibold mb-2 text-gray-400">Sources:</h3>
+            <ul id="sources-list" class="space-y-1 text-sm text-gray-400">
+                <!-- Sources list goes here -->
+            </ul>
+        </div>
+        
+        <!-- Error/Status Message -->
+        <p id="status-message" class="text-center mt-4 text-red-400 hidden"></p>
+        
+        <!-- Debug/User ID Display -->
+        <div class="mt-6 pt-4 border-t border-gray-700 text-xs text-gray-500 text-center">
+            <p>App ID: <span id="app-id-display">...</span></p>
+            <p>User ID: <span id="user-id-display">...</span></p>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- Global Firebase Configuration and Setup ---
+        let db, auth;
+        let userId = 'anonymous';
+        let isAuthReady = false;
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        document.getElementById('app-id-display').textContent = appId;
+
+        // Function to initialize Firebase and authenticate
+        async function initializeAppAndAuth() {
+            if (!firebaseConfig) {
+                console.error("Firebase config is missing.");
+                document.getElementById('status-message').textContent = "Error: Firebase configuration is missing.";
+                document.getElementById('status-message').classList.remove('hidden');
+                return;
+            }
+
+            try {
+                // FIX: Added getFirestore to the destructuring list
+                const { initializeApp, getAuth, signInWithCustomToken, signInAnonymously, getFirestore } = window.firebase;
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                // Wait for auth state to be ready
+                const unsubscribe = auth.onAuthStateChanged(user => {
+                    if (user) {
+                        userId = user.uid;
+                        document.getElementById('user-id-display').textContent = userId;
+                        isAuthReady = true;
+                        document.getElementById('pick-button').disabled = false;
+                        document.getElementById('status-message').textContent = "Ready to pick a movie!";
+                        document.getElementById('status-message').classList.remove('hidden');
+                        document.getElementById('status-message').classList.remove('text-red-400');
+                        document.getElementById('status-message').classList.add('text-teal-400');
+                        console.log("Firebase Auth Ready. User ID:", userId);
+                    }
+                    unsubscribe(); // Stop listening after first state change
+                });
+
+            } catch (error) {
+                console.error("Firebase Initialization or Auth Error:", error);
+                document.getElementById('status-message').textContent = `Auth Error: ${error.message}`;
+                document.getElementById('status-message').classList.remove('hidden');
+            }
+        }
+
+        initializeAppAndAuth();
+
+        // --- Gemini API Logic ---
+
+        const API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent";
+        const apiKey = ""; // Canvas environment provides this if empty
+
+        // Function to handle exponential backoff for API calls
+        async function fetchWithBackoff(url, options, maxRetries = 5) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.status !== 429 && response.ok) {
+                        return response;
+                    } else if (response.status === 429 && i < maxRetries - 1) {
+                        const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                        console.warn(`Rate limit hit (429). Retrying in ${Math.round(delay / 1000)}s...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    } else {
+                        // Throw non-429 errors or 429 on last attempt
+                        throw new Error(`API call failed with status: ${response.status}`);
+                    }
+                } catch (error) {
+                    if (i === maxRetries - 1) {
+                        throw error;
+                    }
+                    const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                    console.warn(`Fetch error. Retrying in ${Math.round(delay / 1000)}s...`, error);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+            throw new Error("Failed to fetch from API after multiple retries.");
+        }
+
+        window.pickMovie = async function() {
+            if (!isAuthReady) {
+                document.getElementById('status-message').textContent = "Authentication not ready. Please wait.";
+                document.getElementById('status-message').classList.remove('hidden');
+                return;
+            }
+
+            const genre = document.getElementById('genre-input').value.trim();
+            if (!genre) {
+                document.getElementById('status-message').textContent = "Please enter a genre or mood first!";
+                document.getElementById('status-message').classList.remove('hidden');
+                return;
+            }
+            
+            // Clear previous results and set loading state
+            document.getElementById('movie-output').innerHTML = '';
+            document.getElementById('sources-list').innerHTML = '';
+            document.getElementById('result-card').classList.add('hidden');
+            document.getElementById('sources-card').classList.add('hidden');
+            document.getElementById('status-message').classList.add('hidden');
+            document.getElementById('button-text').textContent = 'Searching...';
+            document.getElementById('loading-spinner').classList.remove('hidden');
+            document.getElementById('pick-button').disabled = true;
+
+
+            const userQuery = `Recommend one specific, high-quality movie in the "${genre}" genre. Provide the Title, Release Year, and a one-sentence summary.`;
+
+            const systemPrompt = "You are a friendly, expert movie picker and critic. Your goal is to select one specific, highly-rated movie that is currently popular or relevant, based on the user's request, and summarize it concisely. Do not use any markdown formatting like bolding or bullet points. Respond ONLY with the movie information, formatted as a short paragraph (e.g., 'The Dark Knight (2008) is a critically acclaimed superhero film where Batman confronts the anarchist Joker, who threatens the future of Gotham City.').";
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                tools: [{ "google_search": {} }], // Enable Google Search grounding
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+            
+            const apiUrl = `${API_BASE_URL}?key=${apiKey}`;
+
+            try {
+                const response = await fetchWithBackoff(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const result = await response.json();
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    const text = candidate.content.parts[0].text.trim();
+                    let sources = [];
+                    
+                    const groundingMetadata = candidate.groundingMetadata;
+                    if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                        sources = groundingMetadata.groundingAttributions
+                            .map(attribution => ({
+                                uri: attribution.web?.uri,
+                                title: attribution.web?.title,
+                            }))
+                            .filter(source => source.uri && source.title)
+                            .slice(0, 3); // Limit to top 3 sources
+                    }
+
+                    // Display Result
+                    document.getElementById('movie-output').textContent = text;
+                    document.getElementById('result-card').classList.remove('hidden');
+
+                    // Display Sources
+                    const sourcesList = document.getElementById('sources-list');
+                    if (sources.length > 0) {
+                        sources.forEach(source => {
+                            const li = document.createElement('li');
+                            li.innerHTML = `<a href="${source.uri}" target="_blank" class="text-teal-300 hover:text-teal-100 transition duration-150 truncate block">${source.title || source.uri}</a>`;
+                            sourcesList.appendChild(li);
+                        });
+                        document.getElementById('sources-card').classList.remove('hidden');
+                    } else {
+                        const li = document.createElement('li');
+                        li.textContent = 'No specific web sources found for this recommendation.';
+                        sourcesList.appendChild(li);
+                        document.getElementById('sources-card').classList.remove('hidden');
+                    }
+
+                } else {
+                    throw new Error("Received an empty or malformed response from the API.");
+                }
+
+            } catch (error) {
+                console.error("Gemini API Error:", error);
+                document.getElementById('status-message').textContent = `Recommendation Failed: ${error.message}. Please try again.`;
+                document.getElementById('status-message').classList.remove('hidden');
+
+            } finally {
+                // Reset UI state
+                document.getElementById('button-text').textContent = 'Pick Another Movie!';
+                document.getElementById('loading-spinner').classList.add('hidden');
+                document.getElementById('pick-button').disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
